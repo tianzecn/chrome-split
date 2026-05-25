@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>SplitMate</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main class="shell">
+      <header class="header">
+        <img src="../assets/icon48.png" alt="" class="logo">
+        <div>
+          <h1>SplitMate</h1>
+          <p id="stateText">读取状态中...</p>
+        </div>
+      </header>
+
+      <section class="status-grid" aria-label="分屏状态">
+        <div>
+          <span class="label">当前</span>
+          <strong id="currentTitle">-</strong>
+        </div>
+        <div>
+          <span class="label">源页</span>
+          <strong id="sourceTitle">-</strong>
+        </div>
+        <div>
+          <span class="label">目标</span>
+          <strong id="targetTitle">-</strong>
+        </div>
+      </section>
+
+      <p id="notice" class="notice" hidden></p>
+
+      <div class="actions">
+        <button id="enableButton" type="button" class="primary">
+          设为源页
+        </button>
+        <button id="disableButton" type="button">
+          停用
+        </button>
+      </div>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

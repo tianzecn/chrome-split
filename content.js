@@ -78,11 +78,23 @@
     }
 
     const anchor = findAnchor(event.target);
-    if (!anchor || shouldLetBrowserHandle(anchor)) {
-      return;
+    let url = "";
+    let fallbackNavigation = null;
+
+    if (anchor) {
+      if (shouldLetBrowserHandle(anchor)) {
+        return;
+      }
+
+      url = normalizeHref(anchor);
+      fallbackNavigation = () => performDefaultNavigation(anchor, url);
+    } else {
+      url = resolveXPostUrl(event.target);
+      fallbackNavigation = () => {
+        window.location.href = url;
+      };
     }
 
-    const url = normalizeHref(anchor);
     if (!url) {
       return;
     }
@@ -101,11 +113,11 @@
         }
 
         showNoticeIfNeeded(response?.error || response?.notice, "warn");
-        performDefaultNavigation(anchor, url);
+        fallbackNavigation();
       })
       .catch((error) => {
         showToast(`SplitMate 失效，按默认方式打开：${error.message}`, "warn");
-        performDefaultNavigation(anchor, url);
+        fallbackNavigation();
       });
   }
 
@@ -213,6 +225,82 @@
     }
 
     return target.closest("a[href]");
+  }
+
+  function resolveXPostUrl(target) {
+    if (
+      !isXHost() ||
+      !(target instanceof Element) ||
+      isXInteractiveTarget(target)
+    ) {
+      return "";
+    }
+
+    const article = target.closest(
+      'article[data-testid="tweet"], article[role="article"]'
+    );
+    if (!article) {
+      return "";
+    }
+
+    const permalink = [...article.querySelectorAll('a[href]')]
+      .map((link) => normalizeHref(link))
+      .find(isXPostPermalink);
+
+    return permalink || "";
+  }
+
+  function isXHost() {
+    return (
+      location.hostname === "x.com" ||
+      location.hostname.endsWith(".x.com") ||
+      location.hostname === "twitter.com" ||
+      location.hostname.endsWith(".twitter.com")
+    );
+  }
+
+  function isXInteractiveTarget(target) {
+    return Boolean(
+      target.closest(
+        [
+          "button",
+          '[role="button"]',
+          "input",
+          "select",
+          "textarea",
+          "label",
+          "[contenteditable='true']",
+          "[data-testid='reply']",
+          "[data-testid='retweet']",
+          "[data-testid='like']",
+          "[data-testid='unlike']",
+          "[data-testid='bookmark']",
+          "[data-testid='removeBookmark']",
+          "[data-testid='caret']"
+        ].join(",")
+      )
+    );
+  }
+
+  function isXPostPermalink(url) {
+    try {
+      const target = new URL(url);
+      const isTwitterHost =
+        target.hostname === "x.com" ||
+        target.hostname.endsWith(".x.com") ||
+        target.hostname === "twitter.com" ||
+        target.hostname.endsWith(".twitter.com");
+
+      if (!isTwitterHost || !isSupportedProtocol(url)) {
+        return false;
+      }
+
+      return /^\/([^/]+\/status\/\d+|i\/web\/status\/\d+)\/?$/.test(
+        target.pathname
+      );
+    } catch (_error) {
+      return false;
+    }
   }
 
   function shouldLetBrowserHandle(anchor) {

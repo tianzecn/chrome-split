@@ -115,8 +115,12 @@ function renderStatus(status) {
   enableButton.disabled = !status.canActivate;
   disableButton.disabled = status.role !== "source" && status.role !== "target";
 
-  enableButton.textContent =
-    status.role === "source" ? "重新设为源页" : "设为源页";
+  if (status.role === "source" && details.enabled === false) {
+    enableButton.textContent = "恢复源页";
+  } else {
+    enableButton.textContent =
+      status.role === "source" ? "重新设为源页" : "设为源页";
+  }
 }
 
 function renderError(message) {

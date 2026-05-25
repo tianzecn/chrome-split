@@ -10,7 +10,8 @@ const MESSAGE = {
   DEACTIVATE_SPLIT: "SPLITMATE_DEACTIVATE_SPLIT",
   GET_STATUS: "SPLITMATE_GET_STATUS",
   OPEN_LINK: "SPLITMATE_OPEN_LINK",
-  SET_SOURCE_ACTIVE: "SPLITMATE_SET_SOURCE_ACTIVE"
+  SET_SOURCE_ACTIVE: "SPLITMATE_SET_SOURCE_ACTIVE",
+  TOGGLE_SOURCE: "SPLITMATE_TOGGLE_SOURCE"
 };
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -67,6 +68,8 @@ async function handleMessage(message, sender) {
       return getPopupStatus(message.tabId);
     case MESSAGE.OPEN_LINK:
       return openLinkInTarget(message, sender);
+    case MESSAGE.TOGGLE_SOURCE:
+      return toggleSource(sender.tab?.id);
     default:
       return { ok: false, error: "未知消息。" };
   }
@@ -104,6 +107,7 @@ async function activateSource(tabId) {
     targetTabId: targetTab.id,
     sourceTitle: normalizeTitle(sourceTab),
     targetTitle: normalizeTitle(targetTab),
+    enabled: true,
     enabledAt: Date.now(),
     lastError: "",
     lastNotice: "已启用：左侧链接将打开到右侧分屏。"
@@ -113,7 +117,7 @@ async function activateSource(tabId) {
   setNotice(state, sourceTab.id, pair.lastNotice, "info");
   await writeState(state);
   await refreshBadges();
-  await notifySourceTab(pair, true, pair.lastNotice);
+  await notifySourceTab(pair, pair.lastNotice);
 
   return {
     ok: true,
@@ -141,7 +145,7 @@ async function deactivateSplit(tabId) {
   setNotice(state, pair.sourceTabId, "SplitMate 已停用。", "info");
   await writeState(state);
   await refreshBadges();
-  await notifySourceTab(pair, false, "SplitMate 已停用。");
+  await notifySourceTab(pair, "SplitMate 已停用。", false);
 
   return {
     ok: true,
@@ -179,7 +183,7 @@ async function getContentState(tabId) {
   const pair = findPairBySourceTab(state, tabId);
 
   if (!pair) {
-    return { ok: true, active: false };
+    return { ok: true, assigned: false, active: false };
   }
 
   const validation = await validatePair(pair, state);
@@ -188,6 +192,7 @@ async function getContentState(tabId) {
     await refreshBadges();
     return {
       ok: true,
+      assigned: false,
       active: false,
       notice: validation.reason
     };
@@ -195,7 +200,60 @@ async function getContentState(tabId) {
 
   return {
     ok: true,
-    active: true,
+    assigned: true,
+    active: pair.enabled !== false,
+    targetTitle: validation.targetTab.title || pair.targetTitle || "目标页"
+  };
+}
+
+async function toggleSource(sourceTabId) {
+  if (!sourceTabId) {
+    return {
+      ok: false,
+      assigned: false,
+      active: false,
+      error: "未找到源页。"
+    };
+  }
+
+  const state = await readState();
+  const pair = findPairBySourceTab(state, sourceTabId);
+  if (!pair) {
+    return {
+      ok: false,
+      assigned: false,
+      active: false,
+      error: "当前页不是 SplitMate 源页。"
+    };
+  }
+
+  const validation = await validatePair(pair, state);
+  if (!validation.valid) {
+    setNotice(state, sourceTabId, validation.reason, "error");
+    await writeState(state);
+    await refreshBadges();
+    await notifySourceTab(pair, validation.reason, false);
+    return {
+      ok: false,
+      assigned: false,
+      active: false,
+      error: validation.reason
+    };
+  }
+
+  pair.enabled = pair.enabled === false;
+  pair.lastError = "";
+  pair.lastNotice = pair.enabled ? "SplitMate 已开启。" : "SplitMate 已暂停。";
+  setNotice(state, sourceTabId, pair.lastNotice, "info");
+  await writeState(state);
+  await refreshBadges();
+  await notifySourceTab(pair, pair.lastNotice);
+
+  return {
+    ok: true,
+    assigned: true,
+    active: pair.enabled,
+    notice: pair.lastNotice,
     targetTitle: validation.targetTab.title || pair.targetTitle || "目标页"
   };
 }
@@ -220,12 +278,20 @@ async function openLinkInTarget(message, sender) {
     };
   }
 
+  if (pair.enabled === false) {
+    return {
+      ok: true,
+      action: "allow",
+      notice: "SplitMate 已暂停。"
+    };
+  }
+
   const validation = await validatePair(pair, state);
   if (!validation.valid) {
     setNotice(state, sourceTabId, validation.reason, "error");
     await writeState(state);
     await refreshBadges();
-    await notifySourceTab(pair, false, validation.reason);
+    await notifySourceTab(pair, validation.reason, false);
     return {
       ok: true,
       action: "allow",
@@ -352,7 +418,9 @@ async function buildStatusForTab(tabId, state = null) {
     role,
     stateText:
       role === "source"
-        ? "当前页是源页。"
+        ? pair.enabled === false
+          ? "当前源页已暂停。"
+          : "当前页是源页。"
         : role === "target"
           ? "当前页是目标页。"
           : "当前分屏已启用。",
@@ -364,6 +432,7 @@ async function buildStatusForTab(tabId, state = null) {
       targetTitle: targetTab ? normalizeTitle(targetTab) : pair.targetTitle,
       sourceTabId: pair.sourceTabId,
       targetTabId: pair.targetTabId,
+      enabled: pair.enabled !== false,
       lastError: pair.lastError,
       lastNotice: pair.lastNotice,
       notice
@@ -384,7 +453,7 @@ async function validatePairsForTab(tabId) {
     if (!validation.valid) {
       setNotice(state, pair.sourceTabId, validation.reason, "error");
       changed = true;
-      await notifySourceTab(pair, false, validation.reason);
+      await notifySourceTab(pair, validation.reason, false);
     }
   }
 
@@ -435,7 +504,7 @@ async function removePairsForTab(tabId, reason) {
       delete state.pairs[pair.key];
       if (pair.sourceTabId !== tabId) {
         setNotice(state, pair.sourceTabId, reason, "error");
-        await notifySourceTab(pair, false, reason);
+        await notifySourceTab(pair, reason, false);
       }
       changed = true;
     }
@@ -475,12 +544,14 @@ async function refreshStoredTitles(tabId) {
   }
 }
 
-async function notifySourceTab(pair, active, notice = "") {
+async function notifySourceTab(pair, notice = "", assigned = true) {
   try {
     await chrome.tabs.sendMessage(pair.sourceTabId, {
       type: MESSAGE.SET_SOURCE_ACTIVE,
-      active,
-      notice
+      assigned,
+      active: assigned && pair.enabled !== false,
+      notice,
+      targetTitle: pair.targetTitle || "目标页"
     });
   } catch (_error) {
     // Content scripts are unavailable on restricted pages and during reloads.
@@ -489,21 +560,26 @@ async function notifySourceTab(pair, active, notice = "") {
 
 async function refreshBadges() {
   const state = await readState();
-  const sourceTabIds = new Set(
-    Object.values(state.pairs).map((pair) => pair.sourceTabId)
+  const sourcePairs = new Map(
+    Object.values(state.pairs).map((pair) => [pair.sourceTabId, pair])
   );
 
   const tabs = await chrome.tabs.query({});
   await Promise.all(
-    tabs.map((tab) =>
-      chrome.action.setBadgeText({
+    tabs.map(async (tab) => {
+      const pair = sourcePairs.get(tab.id);
+      await chrome.action.setBadgeText({
         tabId: tab.id,
-        text: sourceTabIds.has(tab.id) ? "ON" : ""
-      })
-    )
+        text: pair ? (pair.enabled === false ? "OFF" : "ON") : ""
+      });
+      if (pair) {
+        await chrome.action.setBadgeBackgroundColor({
+          tabId: tab.id,
+          color: pair.enabled === false ? "#B45309" : "#2FA866"
+        });
+      }
+    })
   );
-
-  await chrome.action.setBadgeBackgroundColor({ color: "#2FA866" });
 }
 
 async function querySplitTabs(windowId, splitViewId) {

@@ -6,7 +6,8 @@
   const MESSAGE = {
     CONTENT_READY: "SPLITMATE_CONTENT_READY",
     OPEN_LINK: "SPLITMATE_OPEN_LINK",
-    SET_SOURCE_ACTIVE: "SPLITMATE_SET_SOURCE_ACTIVE"
+    SET_SOURCE_ACTIVE: "SPLITMATE_SET_SOURCE_ACTIVE",
+    TOGGLE_SOURCE: "SPLITMATE_TOGGLE_SOURCE"
   };
 
   const DOWNLOAD_EXTENSIONS = new Set([
@@ -26,27 +27,40 @@
     ".xz",
     ".zip"
   ]);
+  const QUIET_NOTICE_MESSAGES = new Set([
+    "已在目标分屏打开链接。",
+    "SplitMate 已开启。",
+    "SplitMate 已暂停。",
+    "SplitMate 已停用。",
+    "已启用：左侧链接将打开到右侧分屏。"
+  ]);
 
   let sourceActive = false;
+  let sourceAssigned = false;
+  let targetTitle = "目标页";
 
   chrome.runtime.onMessage.addListener((message) => {
     if (message?.type !== MESSAGE.SET_SOURCE_ACTIVE) {
       return;
     }
 
+    sourceAssigned = Boolean(message.assigned);
     sourceActive = Boolean(message.active);
-    if (message.notice) {
-      showToast(message.notice, sourceActive ? "info" : "warn");
-    }
+    targetTitle = message.targetTitle || targetTitle;
+    renderFloatingToggle();
+
+    showNoticeIfNeeded(message.notice, sourceActive ? "info" : "warn");
   });
 
   chrome.runtime
     .sendMessage({ type: MESSAGE.CONTENT_READY })
     .then((response) => {
+      sourceAssigned = Boolean(response?.assigned);
       sourceActive = Boolean(response?.active);
-      if (response?.notice) {
-        showToast(response.notice, "warn");
-      }
+      targetTitle = response?.targetTitle || targetTitle;
+      renderFloatingToggle();
+
+      showNoticeIfNeeded(response?.notice, "warn");
     })
     .catch(() => {
       sourceActive = false;
@@ -55,6 +69,10 @@
   document.addEventListener("click", handleClick, true);
 
   function handleClick(event) {
+    if (isSplitMateControl(event.target)) {
+      return;
+    }
+
     if (!sourceActive || !isPlainPrimaryClick(event)) {
       return;
     }
@@ -79,21 +97,96 @@
       })
       .then((response) => {
         if (response?.action === "handled") {
-          if (response.notice) {
-            showToast(response.notice, "info");
-          }
           return;
         }
 
-        if (response?.notice || response?.error) {
-          showToast(response.notice || response.error, "warn");
-        }
+        showNoticeIfNeeded(response?.error || response?.notice, "warn");
         performDefaultNavigation(anchor, url);
       })
       .catch((error) => {
         showToast(`SplitMate 失效，按默认方式打开：${error.message}`, "warn");
         performDefaultNavigation(anchor, url);
       });
+  }
+
+  function renderFloatingToggle() {
+    const hostId = "splitmate-floating-toggle";
+    let host = document.getElementById(hostId);
+
+    if (!sourceAssigned) {
+      host?.remove();
+      return;
+    }
+
+    if (!host) {
+      host = document.createElement("button");
+      host.id = hostId;
+      host.type = "button";
+      host.addEventListener(
+        "click",
+        (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          toggleSourceFromPage();
+        },
+        true
+      );
+      document.documentElement.appendChild(host);
+    }
+
+    host.textContent = sourceActive ? "SplitMate ON" : "SplitMate OFF";
+    host.title = sourceActive
+      ? `点击暂停：链接正打开到 ${targetTitle}`
+      : "点击恢复 SplitMate";
+    host.setAttribute("aria-pressed", String(sourceActive));
+    host.style.all = "initial";
+    host.style.position = "fixed";
+    host.style.right = "18px";
+    host.style.bottom = "18px";
+    host.style.zIndex = "2147483647";
+    host.style.display = "inline-flex";
+    host.style.alignItems = "center";
+    host.style.justifyContent = "center";
+    host.style.minWidth = "116px";
+    host.style.height = "34px";
+    host.style.padding = "0 12px";
+    host.style.border = "1px solid rgba(255, 255, 255, 0.42)";
+    host.style.borderRadius = "999px";
+    host.style.boxShadow = "0 10px 28px rgba(15, 23, 42, 0.24)";
+    host.style.color = "#ffffff";
+    host.style.cursor = "pointer";
+    host.style.fontFamily =
+      "-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+    host.style.fontSize = "12px";
+    host.style.fontWeight = "700";
+    host.style.letterSpacing = "0";
+    host.style.lineHeight = "34px";
+    host.style.userSelect = "none";
+    host.style.background = sourceActive ? "#1f9d63" : "#b45309";
+  }
+
+  function toggleSourceFromPage() {
+    chrome.runtime
+      .sendMessage({ type: MESSAGE.TOGGLE_SOURCE })
+      .then((response) => {
+        sourceAssigned = Boolean(response?.assigned);
+        sourceActive = Boolean(response?.active);
+        targetTitle = response?.targetTitle || targetTitle;
+        renderFloatingToggle();
+        if (!response?.ok || response?.error) {
+          showNoticeIfNeeded(response?.error || response?.notice, "warn");
+        }
+      })
+      .catch((error) => {
+        showToast(`SplitMate 开关失败：${error.message}`, "warn");
+      });
+  }
+
+  function isSplitMateControl(target) {
+    return (
+      target instanceof Element &&
+      Boolean(target.closest("#splitmate-floating-toggle"))
+    );
   }
 
   function isPlainPrimaryClick(event) {
@@ -104,6 +197,14 @@
       !event.metaKey &&
       !event.shiftKey
     );
+  }
+
+  function showNoticeIfNeeded(message, level) {
+    if (!message || QUIET_NOTICE_MESSAGES.has(message) || level === "info") {
+      return;
+    }
+
+    showToast(message, level);
   }
 
   function findAnchor(target) {
